@@ -1,0 +1,15 @@
+# /etc/fail2ban/jail.d/eliza.local
+[sshd]
+enabled = true
+backend = systemd
+
+# failed logins to the Django admin
+[eliza-admin]
+enabled  = true
+filter   = eliza-admin
+port     = http,https
+backend  = auto
+logpath  = /var/log/nginx/access.log
+maxretry = 10
+findtime = 10m
+bantime  = 1h

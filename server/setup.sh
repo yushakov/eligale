@@ -19,3 +19,12 @@ sudo install -d -o yury -g yury -m 755 /home/eliza_app
 [ -d /home/eliza_app/eliza_app ] || git clone -b master https://github.com/yushakov/eligale.git /home/eliza_app/eliza_app
 [ -d /home/eliza_app/venv ] || python3 -m venv /home/eliza_app/venv
 /home/eliza_app/venv/bin/pip install -q -r /home/eliza_app/eliza_app/requirements.txt gunicorn
+
+# brute-force protection: SSH and the Django admin
+sudo apt-get install -y -q fail2ban
+R=/home/eliza_app/eliza_app/server
+sudo install -m 644 "$R/fail2ban-filter-admin.conf" /etc/fail2ban/filter.d/eliza-admin.conf
+sudo install -m 644 "$R/fail2ban-jail.local" /etc/fail2ban/jail.d/eliza.local
+sudo systemctl enable -q fail2ban
+# the admin jail needs the nginx log, which exists once nginx is installed (above)
+sudo systemctl restart fail2ban

@@ -39,7 +39,7 @@ templates/
   mobile2/       — мобильный интерфейс v2 (умное добавление товаров)
   consent_ru.html — объединённые Privacy+Terms на русском (для WebView при регистрации)
 static_src/      — исходники JS/CSS
-server/          — настройка сервера: setup.sh, gunicorn.service, nginx.conf, eliza-backup.cron
+server/          — настройка сервера: setup.sh, gunicorn.service, nginx.conf, eliza-backup.cron, fail2ban-*
 android/         — Android-приложение
 fix_users_migration.py — одноразовый скрипт (уже применён на сервере)
 ```
@@ -279,6 +279,7 @@ APP_FOLDER               # абсолютный путь к папке прил�
 - Раскладка: `/home/eliza_app/eliza_app` (репозиторий, ветка `master`) и `/home/eliza_app/venv`; `.env` и `db.sqlite3` лежат в папке репозитория (права 600)
 - gunicorn слушает `127.0.0.1:8000`, перед ним nginx; HTTPS — certbot (Let's Encrypt, продление по таймеру)
 - DNS в Cloudflare: A-запись `eliza.gallery`, режим DNS only
+- fail2ban: `sshd` и `eliza-admin` (10 неудачных входов в `/admin/` за 10 минут → бан на час). Статус: `sudo fail2ban-client status eliza-admin`; разбанить: `sudo fail2ban-client set eliza-admin unbanip IP`
 - Python 3.12. Ubuntu 26.04 не брать: там Python 3.14, который Django 4.2 не поддерживает
 
 ## Деплой
