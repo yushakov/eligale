@@ -5,7 +5,7 @@
 Владелец: Yury Ushakov (живёт в Англии). Общение в сессиях — на русском.
 
 ## Стек
-- **Backend**: Django 4.2 + SQLite + gunicorn + nginx, сервер на Яндекс Cloud (2 vCPU, 2 GB RAM, 20 GB SSD)
+- **Backend**: Django 4.2 + SQLite + gunicorn + nginx, сервер на Яндекс Cloud (Ubuntu 24.04, 2 vCPU, 2 GB RAM, 10 GB SSD; см. раздел «Сервер»)
 - **Storage**: Yandex Object Storage (S3-compatible, boto3)
   - Публичный бакет `gallery-media-public` — изображения каталога + медиафайлы чата (папка `chat/`)
   - Приватный бакет `gallery-media-private` (KMS-шифрование) — зарезервирован под голосовые и др.
@@ -39,6 +39,7 @@ templates/
   mobile2/       — мобильный интерфейс v2 (умное добавление товаров)
   consent_ru.html — объединённые Privacy+Terms на русском (для WebView при регистрации)
 static_src/      — исходники JS/CSS
+server/          — настройка сервера: setup.sh, gunicorn.service, nginx.conf, eliza-backup.cron
 android/         — Android-приложение
 fix_users_migration.py — одноразовый скрипт (уже применён на сервере)
 ```
@@ -112,7 +113,7 @@ python manage.py generate_missing_thumbnails --force  # пересоздать �
 ```bash
 python manage.py backup_db
 ```
-Gzip-сжимает `db.sqlite3`, загружает в приватный бакет (`YA_PRIVATE_UPLOADER_*`) с ключом `db-backup/db_YYYY-MM-DD_HH-MM-SS.sqlite3.gz`. Удаляет бэкапы старше 7 дней. Настроен в cron (`/etc/cron.d/eliza-backup`) на запуск каждый день в 03:00 через полный путь к python venv.
+Gzip-сжимает `db.sqlite3`, загружает в приватный бакет (`YA_PRIVATE_UPLOADER_*`) с ключом `db-backup/db_YYYY-MM-DD_HH-MM-SS.sqlite3.gz`. Удаляет бэкапы старше 7 дней, но **всегда оставляет 7 последних**, чтобы долгий простой не стёр историю. Cron (`/etc/cron.d/eliza-backup`, копия в `server/eliza-backup.cron`): каждый день в 00:00 UTC (03:00 МСК), лог — `/home/eliza_app/backup.log`.
 
 ## Мобильный интерфейс v1 (`/mobile/`)
 Защищён `@staff_member_required`. Вход через `/admin/` первым.
@@ -271,13 +272,37 @@ DJANGO_EXTRA_ALLOWED_HOSTS  # доп. хосты/IP через запятую (�
 APP_FOLDER               # абсолютный путь к папке приложения на сервере (читается deploy.sh)
 ```
 
-## Деплой
-```bash
-./deploy.sh
-```
-Скрипт: читает `APP_FOLDER` из `.env` → `git pull` → активирует `$APP_FOLDER/.venv` → `pip install` → `migrate` → `collectstatic` → `systemctl restart gunicorn`
+## Сервер
+- `153.51.176.163` (статический), зона `ru-central1-d`. Поднят 2026-12-14 взамен `89.232.188.176`, который перестал запускаться из-за повреждения датацентров Яндекса
+- Квота SSD в зоне на момент создания — 10 GB (диск можно увеличить, уменьшить нельзя)
+- SSH: `yury@153.51.176.163`, ключ `~/.ssh/id_ed25519_ya` (с паролем: перед сессией `ssh-add`)
+- Раскладка: `/home/eliza_app/eliza_app` (репозиторий, ветка `master`) и `/home/eliza_app/venv`; `.env` и `db.sqlite3` лежат в папке репозитория (права 600)
+- gunicorn слушает `127.0.0.1:8000`, перед ним nginx; HTTPS — certbot (Let's Encrypt, продление по таймеру)
+- DNS в Cloudflare: A-запись `eliza.gallery`, режим DNS only
+- Python 3.12. Ubuntu 26.04 не брать: там Python 3.14, который Django 4.2 не поддерживает
 
-Локальный запуск:
+## Деплой
+На сервере, из папки репозитория:
+```bash
+cd /home/eliza_app/eliza_app && ./deploy.sh
+```
+Скрипт: читает `APP_FOLDER` из `.env` → `git pull` → активирует `$APP_FOLDER/venv` → `pip install` → `migrate` → `collectstatic` → `systemctl restart gunicorn`
+
+Изменения в `server/` деплой **не применяет**: файлы нужно копировать в `/etc/` вручную. На сервере `/etc/nginx/sites-available/eliza` дополнен certbot'ом — не перезаписывать его копией из репозитория без повторного `certbot --nginx`.
+
+## Восстановление сервера с нуля
+1. Создать ВМ (Ubuntu 24.04, пользователь `yury`, порты 22/80/443, статический IP)
+2. `ssh yury@IP 'bash -s' < server/setup.sh` — swap, пакеты, клон репозитория, venv
+3. Записать `.env` в `/home/eliza_app/eliza_app` (ключи Яндекса есть в локальном `.env`; `DJANGO_SECRET_KEY` и ключ Resend можно создать новые)
+4. Скачать последний бэкап из `db-backup/` приватного бакета, распаковать в `db.sqlite3` там же. **Сначала сохранить копии всех бэкапов локально**
+5. `migrate`, `collectstatic`, скопировать `server/gunicorn.service` и `server/nginx.conf` в `/etc/`, включить сервисы
+6. Сменить A-запись в Cloudflare, затем `sudo certbot --nginx -d eliza.gallery --redirect`
+7. Скопировать `server/eliza-backup.cron` в `/etc/cron.d/eliza-backup` (root, 644)
+8. Прогнать `e2e_test.py`
+
+Картинки живут в Object Storage и от потери ВМ не страдают. Бэкапы базы и картинки лежат только в Яндексе.
+
+## Локальный запуск
 ```bash
 source .venv/bin/activate
 python manage.py runserver
@@ -288,12 +313,13 @@ python manage.py runserver 0.0.0.0:8000
 ## Важные нюансы
 - `fix_users_migration.py` — уже применён на сервере, повторно не нужен
 - **Gunicorn**: 2 воркера (3 вызывали OOM на 2GB RAM; каждый воркер ~200MB). Настройка в systemd unit.
-- **Swap**: 1-2 GB swap-файл добавлен для защиты от OOM-kill при пиковой нагрузке.
+- **Swap**: 1 GB swap-файл добавлен для защиты от OOM-kill при пиковой нагрузке.
 - Приватный бакет: KMS-шифрование, сервисный аккаунт нужна роль `kms.keys.encrypterDecrypter`
 - CORS в Yandex Storage настроен только на `https://eliza.gallery`
 - `DEBUG=False` на сервере — статику раздаёт nginx
 - При добавлении новых статических файлов нужен `collectstatic`
-- venv называется `.venv` (не `venv`); всегда активировать: `source .venv/bin/activate`
+- venv локально называется `.venv`, на сервере — `venv`; локально всегда активировать: `source .venv/bin/activate`
+- GitHub: репозиторий публичный (на 2026-12-14), ветка по умолчанию — `main`, а работа идёт в `master` (при клонировании `-b master`)
 - Chat URLs используют `user_id` (не `chat_id`) — важно при отладке
 - `CSRF_TRUSTED_ORIGINS = ["https://eliza.gallery"]` в settings.py — обязательно при `SECURE_PROXY_SSL_HEADER`
 - `DJANGO_EXTRA_ALLOWED_HOSTS` — удобен для тестирования нового сервера по IP до смены DNS
@@ -332,6 +358,7 @@ python manage.py runserver 0.0.0.0:8000
 
 **Нюанс:** `requests.Response` с 4xx/5xx кодом является `falsy` в Python — для проверки таких статусов использовать `r is not None and r.status_code == 401`, а не `r and ...`.
 
+- Прогон против боевого сервера оставляет данные (комментарий, жалоба) и делает logout. Использовать временный адрес вида `name+e2e@...` и после прогона удалить этого пользователя
 - `--base-url` можно направить на IP нового сервера для тестирования до смены DNS
 - Staff-тесты запускаются **до** logout — иначе auth-flow токен staff-пользователя будет отозван (`Token.objects.get_or_create`)
 - `/api/catalog/upload/presign` не тестируется (session auth + CSRF, несовместимо с Token auth)
