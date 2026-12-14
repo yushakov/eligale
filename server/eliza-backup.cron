@@ -1,0 +1,2 @@
+# /etc/cron.d/eliza-backup : daily database backup at 00:00 UTC (03:00 Moscow)
+0 0 * * * yury cd /home/eliza_app/eliza_app && /home/eliza_app/venv/bin/python manage.py backup_db >> /home/eliza_app/backup.log 2>&1

@@ -4,7 +4,8 @@ Backup SQLite database to Yandex Object Storage (private bucket).
 Usage:
     python manage.py backup_db
 
-Keeps the last 7 days of backups; older files are deleted automatically.
+Deletes backups older than 7 days, but always keeps the 7 newest ones,
+so a long outage cannot wipe out the history.
 """
 
 import gzip
@@ -20,6 +21,7 @@ from django.core.management.base import BaseCommand
 
 BACKUP_PREFIX = 'db-backup/'
 KEEP_DAYS = 7
+KEEP_MIN = 7
 
 
 class Command(BaseCommand):
@@ -75,8 +77,13 @@ def _s3_client():
 def _delete_old_backups(s3, bucket, stdout):
     cutoff = datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)
     paginator = s3.get_paginator('list_objects_v2')
-    for page in paginator.paginate(Bucket=bucket, Prefix=BACKUP_PREFIX):
-        for obj in page.get('Contents', []):
-            if obj['LastModified'] < cutoff:
-                s3.delete_object(Bucket=bucket, Key=obj['Key'])
-                stdout.write(f'Deleted old backup: {obj["Key"]}')
+    backups = [
+        obj
+        for page in paginator.paginate(Bucket=bucket, Prefix=BACKUP_PREFIX)
+        for obj in page.get('Contents', [])
+    ]
+    backups.sort(key=lambda obj: obj['LastModified'], reverse=True)
+    for obj in backups[KEEP_MIN:]:
+        if obj['LastModified'] < cutoff:
+            s3.delete_object(Bucket=bucket, Key=obj['Key'])
+            stdout.write(f'Deleted old backup: {obj["Key"]}')
